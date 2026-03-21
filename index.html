@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Spotify Likes Organiser</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f6f6f6; color: #111; min-height: 100vh; }
+  .container { max-width: 800px; margin: 0 auto; padding: 2rem 1rem; }
+  .card { background: #fff; border-radius: 12px; border: 1px solid #e0e0e0; padding: 1.25rem; margin-bottom: 1rem; }
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; border-radius: 8px; border: 1px solid #ccc; background: transparent; color: #111; font-size: 13px; font-weight: 500; cursor: pointer; }
+  .btn:hover { background: #f0f0f0; }
+  .btn:active { transform: scale(0.98); }
+  .btn-green { background: #1DB954; color: #fff; border-color: #1DB954; }
+  .btn-green:hover { background: #18a449; }
+  .btn-danger { background: #fff0f0; color: #c0392b; border-color: #f5b7b1; }
+  .btn-danger:hover { background: #fde8e8; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+  input[type="text"], textarea, select {
+    padding: 8px 12px; border-radius: 8px; border: 1px solid #ddd;
+    background: #fff; color: #111; font-size: 13px; font-family: inherit;
+  }
+  input[type="text"]:focus, textarea:focus { outline: none; border-color: #999; }
+  textarea { width: 100%; resize: vertical; }
+  select { cursor: pointer; }
+  .stat-bar { display: flex; gap: 12px; margin-bottom: 1rem; }
+  .stat { background: #f6f6f6; border-radius: 8px; padding: 10px 14px; flex: 1; }
+  .stat-label { font-size: 11px; color: #888; margin-bottom: 2px; }
+  .stat-val { font-size: 20px; font-weight: 500; }
+  .track-row { display: flex; align-items: center; gap: 12px; padding: 10px 0; border-bottom: 1px solid #f0f0f0; }
+  .track-row:last-child { border-bottom: none; }
+  .track-img { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; background: #eee; flex-shrink: 0; }
+  .track-info { flex: 1; min-width: 0; }
+  .track-name { font-size: 13px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track-sub { font-size: 12px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .track-date { font-size: 11px; color: #bbb; flex-shrink: 0; }
+  input[type="checkbox"] { width: 16px; height: 16px; cursor: pointer; flex-shrink: 0; accent-color: #1DB954; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #ddd; border-top-color: #1DB954; border-radius: 50%; animation: spin 0.7s linear infinite; vertical-align: middle; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .logo { width: 48px; height: 48px; border-radius: 50%; background: #1DB954; margin: 0 auto 1rem; display: flex; align-items: center; justify-content: center; }
+  .hidden { display: none !important; }
+  .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; flex-wrap: wrap; }
+  #search { flex: 1; min-width: 160px; }
+  .status-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; font-size: 12px; color: #888; }
+  code { background: #f0f0f0; padding: 2px 6px; border-radius: 4px; font-size: 12px; }
+  .error-msg { font-size: 12px; color: #c0392b; }
+  h2 { font-size: 18px; font-weight: 500; margin-bottom: 6px; }
+  p { font-size: 13px; color: #555; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="container">
+
+  <div id="step-login" class="card" style="text-align:center; padding: 2.5rem;">
+    <div class="logo">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="white"><path d="M12 2C6.477 2 2 6.477 2 12s4.477 10 10 10 10-4.477 10-10S17.523 2 12 2zm4.586 14.424a.622.622 0 01-.857.207c-2.348-1.435-5.304-1.76-8.785-.964a.622.622 0 11-.277-1.215c3.809-.87 7.077-.496 9.712 1.115a.623.623 0 01.207.857zm1.223-2.722a.78.78 0 01-1.072.257c-2.687-1.652-6.785-2.131-9.965-1.166a.78.78 0 01-.973-.517.781.781 0 01.517-.972c3.632-1.102 8.147-.568 11.236 1.327a.78.78 0 01.257 1.071zm.105-2.835C14.692 8.95 9.375 8.775 6.297 9.71a.937.937 0 11-.543-1.794c3.532-1.072 9.404-.865 13.115 1.338a.936.936 0 01-.955 1.613z"/></svg>
+    </div>
+    <h2>Spotify likes organiser</h2>
+    <p style="margin-bottom: 1.5rem;">Connect your account to browse and clean up your liked songs</p>
+    <button class="btn btn-green" id="connect-btn">Connect with Spotify</button>
+  </div>
+
+  <div id="step-callback" class="card hidden">
+    <h2 style="margin-bottom: 6px;">Step 2 — paste your redirect URL</h2>
+    <p style="margin-bottom: 12px;">After approving on Spotify, your browser will redirect back to this page automatically. If for any reason it doesn't, copy the full URL from your address bar and paste it below.</p>
+    <textarea id="callback-url" rows="3" placeholder="https://shaneom.github.io/spotify-organiser?code=AQC...&state=..."></textarea>
+    <div style="margin-top:10px; display:flex; gap:8px; align-items:center;">
+      <button class="btn btn-green" id="continue-btn">Continue</button>
+      <span class="error-msg" id="cb-error"></span>
+    </div>
+  </div>
+
+  <div id="step-loading" class="card hidden" style="text-align:center; padding: 2rem;">
+    <span class="spinner"></span>
+    <span style="font-size:13px; color:#888; margin-left:8px;" id="loading-msg">Exchanging token...</span>
+  </div>
+
+  <div id="step-main" class="hidden">
+    <div class="stat-bar">
+      <div class="stat"><div class="stat-label">Total liked</div><div class="stat-val" id="stat-total">—</div></div>
+      <div class="stat"><div class="stat-label">Loaded</div><div class="stat-val" id="stat-loaded">—</div></div>
+      <div class="stat"><div class="stat-label">Selected</div><div class="stat-val" id="stat-selected">0</div></div>
+    </div>
+    <div class="card">
+      <div class="toolbar">
+        <input type="text" id="search" placeholder="Search songs or artists...">
+        <select id="artist-filter">
+          <option value="">All artists</option>
+        </select>
+        <select id="sort-by">
+          <option value="date-desc">Newest first</option>
+          <option value="date-asc">Oldest first</option>
+          <option value="name">Song name</option>
+          <option value="artist">Artist</option>
+        </select>
+        <button class="btn" id="select-all-btn">Select all</button>
+        <button class="btn btn-danger" id="btn-delete" disabled>Remove selected</button>
+      </div>
+      <div class="status-bar">
+        <span id="load-status"></span>
+        <span id="load-spinner" class="hidden"><span class="spinner"></span></span>
+        <button class="btn" id="btn-load-more" style="display:none; margin-left:auto;">Load more</button>
+      </div>
+      <div id="track-list"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const CLIENT_ID = 'e73bcf4fa2544b48993c485ed2a65fcc';
+const REDIRECT_URI = 'https://shaneom.github.io/spotify-organiser';
+const SCOPES = 'user-library-read user-library-modify';
+
+let accessToken = null;
+let allTracks = [];
+let selected = new Set();
+let nextUrl = null;
+let totalTracks = 0;
+
+function show(id) {
+  ['step-login','step-callback','step-loading','step-main'].forEach(s => {
+    const el = document.getElementById(s);
+    el.classList.toggle('hidden', s !== id);
+  });
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function generateRandom(len) {
+  const arr = new Uint8Array(len);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, b => b.toString(16).padStart(2,'0')).join('');
+}
+
+async function generateCodeChallenge(verifier) {
+  const enc = new TextEncoder().encode(verifier);
+  const hash = await crypto.subtle.digest('SHA-256', enc);
+  return btoa(String.fromCharCode(...new Uint8Array(hash)))
+    .replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+}
+
+async function startLogin() {
+  const verifier = generateRandom(32);
+  const challenge = await generateCodeChallenge(verifier);
+  const state = generateRandom(8);
+  sessionStorage.setItem('pkce_verifier', verifier);
+  sessionStorage.setItem('pkce_state', state);
+  const params = new URLSearchParams({
+    client_id: CLIENT_ID,
+    response_type: 'code',
+    redirect_uri: REDIRECT_URI,
+    scope: SCOPES,
+    state,
+    code_challenge_method: 'S256',
+    code_challenge: challenge
+  });
+  window.location.href = 'https://accounts.spotify.com/authorize?' + params.toString();
+}
+
+async function handlePaste() {
+  const raw = document.getElementById('callback-url').value.trim();
+  let code, state;
+  try {
+    const url = new URL(raw);
+    code = url.searchParams.get('code');
+    state = url.searchParams.get('state');
+  } catch(e) {
+    document.getElementById('cb-error').textContent = 'Invalid URL — paste the full address bar URL';
+    return;
+  }
+  if (!code) {
+    document.getElementById('cb-error').textContent = 'No code found — did you paste the right URL?';
+    return;
+  }
+  const savedState = sessionStorage.getItem('pkce_state');
+  if (state !== savedState) {
+    document.getElementById('cb-error').textContent = 'State mismatch — please click Connect again';
+    return;
+  }
+  await exchangeToken(code);
+}
+
+async function exchangeToken(code) {
+  show('step-loading');
+  const verifier = sessionStorage.getItem('pkce_verifier');
+  const body = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    redirect_uri: REDIRECT_URI,
+    client_id: CLIENT_ID,
+    code_verifier: verifier
+  });
+  try {
+    const res = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body
+    });
+    const data = await res.json();
+    if (!data.access_token) {
+      show('step-callback');
+      document.getElementById('cb-error').textContent = 'Token error: ' + (data.error_description || data.error || 'unknown');
+      return;
+    }
+    accessToken = data.access_token;
+    sessionStorage.setItem('spotify_token', accessToken);
+    show('step-main');
+    fetchTracks('https://api.spotify.com/v1/me/tracks?limit=50');
+  } catch(e) {
+    show('step-callback');
+    document.getElementById('cb-error').textContent = 'Network error — please try again';
+  }
+}
+
+function updateStats() {
+  document.getElementById('stat-total').textContent = totalTracks || '—';
+  document.getElementById('stat-loaded').textContent = allTracks.length;
+  document.getElementById('stat-selected').textContent = selected.size;
+  document.getElementById('btn-delete').disabled = selected.size === 0;
+}
+
+function populateArtistFilter() {
+  const sel = document.getElementById('artist-filter');
+  const current = sel.value;
+  const artists = [...new Set(allTracks.map(t => t.artist))].sort((a,b) => a.localeCompare(b));
+  sel.innerHTML = '<option value="">All artists</option>' +
+    artists.map(a => `<option value="${escHtml(a)}" ${current===a?'selected':''}>${escHtml(a)}</option>`).join('');
+}
+
+function renderTracks() {
+  const q = document.getElementById('search').value.toLowerCase();
+  const sort = document.getElementById('sort-by').value;
+  const artistFilter = document.getElementById('artist-filter').value;
+  let tracks = allTracks.filter(t => {
+    const matchesSearch = t.name.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
+    const matchesArtist = !artistFilter || t.artist === artistFilter;
+    return matchesSearch && matchesArtist;
+  });
+  if (sort === 'date-asc') tracks.sort((a,b) => new Date(a.added_at) - new Date(b.added_at));
+  else if (sort === 'date-desc') tracks.sort((a,b) => new Date(b.added_at) - new Date(a.added_at));
+  else if (sort === 'name') tracks.sort((a,b) => a.name.localeCompare(b.name));
+  else if (sort === 'artist') tracks.sort((a,b) => a.artist.localeCompare(b.artist));
+  const list = document.getElementById('track-list');
+  if (!tracks.length) {
+    list.innerHTML = '<p style="padding:1rem 0;text-align:center;color:#888;">No tracks found</p>';
+    updateStats(); return;
+  }
+  list.innerHTML = tracks.map(t => {
+    const dateStr = new Date(t.added_at).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'2-digit'});
+    const img = t.img ? `<img class="track-img" src="${t.img}" alt="">` : `<div class="track-img"></div>`;
+    return `<div class="track-row">
+      <input type="checkbox" ${selected.has(t.id)?'checked':''} onchange="toggleSelect('${t.id}',this.checked)">
+      ${img}
+      <div class="track-info">
+        <div class="track-name">${escHtml(t.name)}</div>
+        <div class="track-sub">${escHtml(t.artist)} · ${escHtml(t.album)}</div>
+      </div>
+      <span class="track-date">${dateStr}</span>
+    </div>`;
+  }).join('');
+  updateStats();
+}
+
+function toggleSelect(id, val) {
+  if (val) selected.add(id); else selected.delete(id);
+  updateStats();
+}
+
+function toggleSelectAll() {
+  const q = document.getElementById('search').value.toLowerCase();
+  const artistFilter = document.getElementById('artist-filter').value;
+  const visible = allTracks.filter(t => {
+    const matchesSearch = t.name.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q);
+    const matchesArtist = !artistFilter || t.artist === artistFilter;
+    return matchesSearch && matchesArtist;
+  });
+  const allChecked = visible.every(t => selected.has(t.id));
+  visible.forEach(t => allChecked ? selected.delete(t.id) : selected.add(t.id));
+  renderTracks();
+}
+
+async function fetchTracks(url) {
+  document.getElementById('load-spinner').classList.remove('hidden');
+  document.getElementById('load-status').textContent = 'Loading tracks...';
+  try {
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + accessToken } });
+    if (!res.ok) throw new Error('API error');
+    const data = await res.json();
+    totalTracks = data.total;
+    nextUrl = data.next;
+    data.items.forEach(item => {
+      if (!item.track || !item.track.id) return;
+      allTracks.push({
+        id: item.track.id,
+        name: item.track.name,
+        artist: item.track.artists.map(a => a.name).join(', '),
+        album: item.track.album.name,
+        added_at: item.added_at,
+        img: item.track.album.images[2]?.url || item.track.album.images[0]?.url || ''
+      });
+    });
+    document.getElementById('load-status').textContent = `Showing ${allTracks.length} of ${totalTracks} songs`;
+    document.getElementById('btn-load-more').style.display = nextUrl ? 'inline-flex' : 'none';
+    populateArtistFilter();
+    renderTracks();
+  } catch(e) {
+    document.getElementById('load-status').textContent = 'Error loading tracks';
+  }
+  document.getElementById('load-spinner').classList.add('hidden');
+}
+
+function loadMore() { if (nextUrl) fetchTracks(nextUrl); }
+
+async function deleteSelected() {
+  if (!selected.size) return;
+  const ids = [...selected];
+  if (!confirm(`Remove ${ids.length} song${ids.length>1?'s':''} from your liked songs? This cannot be undone.`)) return;
+  document.getElementById('btn-delete').disabled = true;
+  document.getElementById('load-spinner').classList.remove('hidden');
+  document.getElementById('load-status').textContent = 'Removing...';
+  const chunks = [];
+  for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i+50));
+  let failed = false;
+  for (const chunk of chunks) {
+    try {
+      const res = await fetch('https://api.spotify.com/v1/me/tracks', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids: chunk })
+      });
+      if (!res.ok) { failed = true; break; }
+    } catch(e) { failed = true; break; }
+  }
+  document.getElementById('load-spinner').classList.add('hidden');
+  if (failed) {
+    document.getElementById('load-status').textContent = 'Error removing tracks';
+    document.getElementById('btn-delete').disabled = false;
+  } else {
+    allTracks = allTracks.filter(t => !selected.has(t.id));
+    totalTracks = Math.max(0, totalTracks - ids.length);
+    selected.clear();
+    document.getElementById('load-status').textContent = `Removed ${ids.length} song${ids.length>1?'s':''}`;
+    renderTracks();
+  }
+}
+
+document.getElementById('connect-btn').addEventListener('click', startLogin);
+document.getElementById('continue-btn').addEventListener('click', handlePaste);
+document.getElementById('select-all-btn').addEventListener('click', toggleSelectAll);
+document.getElementById('btn-delete').addEventListener('click', deleteSelected);
+document.getElementById('btn-load-more').addEventListener('click', loadMore);
+document.getElementById('search').addEventListener('input', renderTracks);
+document.getElementById('artist-filter').addEventListener('change', renderTracks);
+
+const saved = sessionStorage.getItem('spotify_token');
+if (saved) {
+  accessToken = saved; show('step-main'); fetchTracks('https://api.spotify.com/v1/me/tracks?limit=50');
+} else {
+  const urlParams = new URLSearchParams(window.location.search);
+  const code = urlParams.get('code');
+  const state = urlParams.get('state');
+  if (code && state) {
+    window.history.replaceState({}, '', window.location.pathname);
+    const savedState = sessionStorage.getItem('pkce_state');
+    if (state === savedState) {
+      exchangeToken(code);
+    } else {
+      show('step-login');
+    }
+  }
+}
+</script>
+</body>
+</html>
