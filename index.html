@@ -114,6 +114,9 @@ const REDIRECT_URI = 'https://shaneom.github.io/spotify-organiser';
 const SCOPES = 'user-library-read user-library-modify';
 
 let accessToken = null;
+let refreshToken = null;
+let tokenExpiresAt = 0;
+let refreshInFlight = null;
 let allTracks = [];
 let selected = new Set();
 let nextUrl = null;
@@ -184,9 +187,76 @@ async function handlePaste() {
   await exchangeToken(code);
 }
 
+function saveTokenResponse(data) {
+  if (!data || typeof data.access_token !== 'string' || !data.access_token) {
+    throw new Error('Spotify did not return an access token');
+  }
+  accessToken = data.access_token;
+  if (typeof data.refresh_token === 'string' && data.refresh_token) {
+    refreshToken = data.refresh_token;
+    sessionStorage.setItem('spotify_refresh_token', refreshToken);
+  }
+  const lifetime = Number(data.expires_in);
+  tokenExpiresAt = Number.isFinite(lifetime) && lifetime > 0
+    ? Date.now() + Math.max(0, lifetime - 60) * 1000
+    : Date.now() + 3000 * 1000;
+  sessionStorage.setItem('spotify_token', accessToken);
+  sessionStorage.setItem('spotify_token_expires_at', String(tokenExpiresAt));
+}
+
+async function refreshAccessToken() {
+  if (refreshInFlight) return refreshInFlight;
+  if (!refreshToken) throw new Error('Your Spotify session has expired. Please connect again.');
+  refreshInFlight = (async () => {
+    const body = new URLSearchParams({
+      grant_type: 'refresh_token',
+      refresh_token: refreshToken,
+      client_id: CLIENT_ID
+    });
+    const res = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
+      sessionStorage.removeItem('spotify_token');
+      sessionStorage.removeItem('spotify_token_expires_at');
+      throw new Error(data.error_description || data.error || 'Could not refresh Spotify session. Please connect again.');
+    }
+    saveTokenResponse(data);
+    return accessToken;
+  })();
+  try {
+    return await refreshInFlight;
+  } finally {
+    refreshInFlight = null;
+  }
+}
+
+async function spotifyFetch(url, options = {}, retryAfterRefresh = true) {
+  if (tokenExpiresAt && Date.now() >= tokenExpiresAt && refreshToken) {
+    await refreshAccessToken();
+  }
+  const headers = Object.assign({}, options.headers || {}, {
+    Authorization: 'Bearer ' + accessToken
+  });
+  const res = await fetch(url, Object.assign({}, options, { headers }));
+  if (res.status === 401 && retryAfterRefresh && refreshToken) {
+    await refreshAccessToken();
+    return spotifyFetch(url, options, false);
+  }
+  return res;
+}
+
 async function exchangeToken(code) {
   show('step-loading');
   const verifier = sessionStorage.getItem('pkce_verifier');
+  if (!verifier) {
+    show('step-login');
+    document.getElementById('cb-error').textContent = 'Login session expired — please connect again';
+    return;
+  }
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
@@ -200,19 +270,22 @@ async function exchangeToken(code) {
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body
     });
-    const data = await res.json();
-    if (!data.access_token) {
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.access_token) {
       show('step-callback');
       document.getElementById('cb-error').textContent = 'Token error: ' + (data.error_description || data.error || 'unknown');
       return;
     }
-    accessToken = data.access_token;
-    sessionStorage.setItem('spotify_token', accessToken);
+    saveTokenResponse(data);
+    sessionStorage.removeItem('pkce_verifier');
+    sessionStorage.removeItem('pkce_state');
+    allTracks = [];
+    selected.clear();
     show('step-main');
-    fetchTracks('https://api.spotify.com/v1/me/tracks?limit=50');
+    await fetchTracks('https://api.spotify.com/v1/me/tracks?limit=50');
   } catch(e) {
     show('step-callback');
-    document.getElementById('cb-error').textContent = 'Network error — please try again';
+    document.getElementById('cb-error').textContent = e.message || 'Network error — please try again';
   }
 }
 
@@ -287,30 +360,39 @@ async function fetchTracks(url) {
   document.getElementById('load-spinner').classList.remove('hidden');
   document.getElementById('load-status').textContent = 'Loading tracks...';
   try {
-    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + accessToken } });
-    if (!res.ok) throw new Error('API error');
+    const res = await spotifyFetch(url);
+    if (res.status === 429) {
+      const retryAfter = Number(res.headers.get('Retry-After')) || 1;
+      document.getElementById('load-status').textContent = 'Spotify rate limit reached. Try again in ' + retryAfter + ' seconds.';
+      return;
+    }
+    if (!res.ok) throw new Error(res.status === 401 ? 'Spotify session expired — reconnect your account' : 'Spotify API error (' + res.status + ')');
     const data = await res.json();
-    totalTracks = data.total;
-    nextUrl = data.next;
+    if (!data || !Array.isArray(data.items)) throw new Error('Spotify returned an unexpected track list');
+    totalTracks = Number.isFinite(data.total) ? data.total : allTracks.length + data.items.length;
+    nextUrl = typeof data.next === 'string' ? data.next : null;
     data.items.forEach(item => {
-      if (!item.track || !item.track.id) return;
+      const track = item && item.track;
+      if (!track || typeof track.id !== 'string' || !Array.isArray(track.artists) || !track.album) return;
+      const images = Array.isArray(track.album.images) ? track.album.images : [];
       allTracks.push({
-        id: item.track.id,
-        name: item.track.name,
-        artist: item.track.artists.map(a => a.name).join(', '),
-        album: item.track.album.name,
-        added_at: item.added_at,
-        img: item.track.album.images[2]?.url || item.track.album.images[0]?.url || ''
+        id: track.id,
+        name: typeof track.name === 'string' ? track.name : 'Unknown track',
+        artist: track.artists.map(a => a && a.name).filter(name => typeof name === 'string').join(', ') || 'Unknown artist',
+        album: typeof track.album.name === 'string' ? track.album.name : 'Unknown album',
+        added_at: typeof item.added_at === 'string' ? item.added_at : '',
+        img: (images[2] && images[2].url) || (images[0] && images[0].url) || ''
       });
     });
-    document.getElementById('load-status').textContent = `Showing ${allTracks.length} of ${totalTracks} songs`;
+    document.getElementById('load-status').textContent = 'Showing ' + allTracks.length + ' of ' + totalTracks + ' songs';
     document.getElementById('btn-load-more').style.display = nextUrl ? 'inline-flex' : 'none';
     populateArtistFilter();
     renderTracks();
   } catch(e) {
-    document.getElementById('load-status').textContent = 'Error loading tracks';
+    document.getElementById('load-status').textContent = e.message || 'Error loading tracks';
+  } finally {
+    document.getElementById('load-spinner').classList.add('hidden');
   }
-  document.getElementById('load-spinner').classList.add('hidden');
 }
 
 function loadMore() { if (nextUrl) fetchTracks(nextUrl); }
@@ -318,34 +400,51 @@ function loadMore() { if (nextUrl) fetchTracks(nextUrl); }
 async function deleteSelected() {
   if (!selected.size) return;
   const ids = [...selected];
-  if (!confirm(`Remove ${ids.length} song${ids.length>1?'s':''} from your liked songs? This cannot be undone.`)) return;
+  if (!confirm('Remove ' + ids.length + ' song' + (ids.length > 1 ? 's' : '') + ' from your liked songs? This cannot be undone.')) return;
   document.getElementById('btn-delete').disabled = true;
   document.getElementById('load-spinner').classList.remove('hidden');
   document.getElementById('load-status').textContent = 'Removing...';
   const chunks = [];
-  for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i+50));
-  let failed = false;
+  for (let i = 0; i < ids.length; i += 50) chunks.push(ids.slice(i, i + 50));
+  const removed = new Set();
+  let failureMessage = '';
   for (const chunk of chunks) {
     try {
-      const res = await fetch('https://api.spotify.com/v1/me/tracks', {
+      const res = await spotifyFetch('https://api.spotify.com/v1/me/tracks', {
         method: 'DELETE',
-        headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ids: chunk })
       });
-      if (!res.ok) { failed = true; break; }
-    } catch(e) { failed = true; break; }
+      if (!res.ok) {
+        failureMessage = res.status === 429
+          ? 'Spotify rate limit reached while removing songs'
+          : 'Spotify could not remove the next batch (' + res.status + ')';
+        break;
+      }
+      chunk.forEach(id => removed.add(id));
+    } catch(e) {
+      failureMessage = e.message || 'Network error while removing songs';
+      break;
+    }
   }
-  document.getElementById('load-spinner').classList.add('hidden');
-  if (failed) {
-    document.getElementById('load-status').textContent = 'Error removing tracks';
-    document.getElementById('btn-delete').disabled = false;
-  } else {
-    allTracks = allTracks.filter(t => !selected.has(t.id));
-    totalTracks = Math.max(0, totalTracks - ids.length);
-    selected.clear();
-    document.getElementById('load-status').textContent = `Removed ${ids.length} song${ids.length>1?'s':''}`;
+  if (removed.size) {
+    allTracks = allTracks.filter(t => !removed.has(t.id));
+    totalTracks = Math.max(0, totalTracks - removed.size);
+    removed.forEach(id => selected.delete(id));
+    populateArtistFilter();
     renderTracks();
   }
+  document.getElementById('load-spinner').classList.add('hidden');
+  if (failureMessage) {
+    document.getElementById('load-status').textContent = removed.size
+      ? 'Removed ' + removed.size + ' song(s); ' + (ids.length - removed.size) + ' remain selected. ' + failureMessage
+      : failureMessage;
+  } else {
+    selected.clear();
+    document.getElementById('load-status').textContent = 'Removed ' + removed.size + ' song' + (removed.size === 1 ? '' : 's');
+    renderTracks();
+  }
+  document.getElementById('btn-delete').disabled = selected.size === 0;
 }
 
 document.getElementById('connect-btn').addEventListener('click', startLogin);
@@ -357,8 +456,20 @@ document.getElementById('search').addEventListener('input', renderTracks);
 document.getElementById('artist-filter').addEventListener('change', renderTracks);
 
 const saved = sessionStorage.getItem('spotify_token');
+refreshToken = sessionStorage.getItem('spotify_refresh_token');
+tokenExpiresAt = Number(sessionStorage.getItem('spotify_token_expires_at')) || 0;
 if (saved) {
-  accessToken = saved; show('step-main'); fetchTracks('https://api.spotify.com/v1/me/tracks?limit=50');
+  accessToken = saved;
+  show('step-main');
+  (async () => {
+    try {
+      if (refreshToken && (!tokenExpiresAt || Date.now() >= tokenExpiresAt)) await refreshAccessToken();
+      await fetchTracks('https://api.spotify.com/v1/me/tracks?limit=50');
+    } catch(e) {
+      show('step-login');
+      document.getElementById('cb-error').textContent = e.message || 'Please reconnect your Spotify account';
+    }
+  })();
 } else {
   const urlParams = new URLSearchParams(window.location.search);
   const code = urlParams.get('code');
